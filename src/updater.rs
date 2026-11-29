@@ -15,12 +15,7 @@ use serde::{Deserialize, Serialize};
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Embedded release notes for the current version, used as an offline fallback for "What's New?".
-pub const CURRENT_CHANGELOG: &str = "\
-- Moved the Reset action into a compact reload button on the right side of the status pill (shown only after a scan)\n\
-- Unpinned the version and Report an Issue footer so it scrolls naturally below the card\n\
-- Updated the header subtitle to \"QR Code Scanning Hub\"\n\
-- Replaced the header wordmark with the official PostalAnnex logo\n\
-- Added a shimmering QR scanning animation while a code is being read that leads into the QR materialization effect";
+pub const CURRENT_CHANGELOG: &str = "UI Improvements";
 
 const CHANGELOG_2_1_0: &str = "\
 - Fixed scans being ignored while the \"What's New?\" window was open (scanning now closes it and processes the code)\n\
@@ -924,7 +919,7 @@ mod tests {
 
     #[test]
     fn current_changelog_is_populated() {
-        assert!(CURRENT_CHANGELOG.contains("QR Code Scanning Hub"));
+        assert!(CURRENT_CHANGELOG.contains("UI Improvements"));
         assert!(CHANGELOG_2_1_0.contains("What's New?"));
         assert!(CHANGELOG_2_0_4.contains("update channel"));
         assert!(CHANGELOG_2_0_3.contains("UPS Happy Returns"));

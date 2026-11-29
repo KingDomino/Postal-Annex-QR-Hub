@@ -1,6 +1,6 @@
 [package]
 name = "postal-annex-qr-scanner"
-version = "2.1.1-test.3"
+version = "2.1.1"
 edition = "2021"
 description = "QR Hub — PostalAnnex+ QR Code Scanning Hub"
 
