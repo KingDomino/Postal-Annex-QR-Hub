@@ -16,6 +16,12 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Embedded release notes for the current version, used as an offline fallback for "What's New?".
 pub const CURRENT_CHANGELOG: &str = "\
+- Moved the Reset action into a compact reload button on the right side of the status pill (shown only after a scan)\n\
+- Unpinned the version and Report an Issue footer so it scrolls naturally below the card\n\
+- Updated the header subtitle to \"QR Code Scanning Hub\"\n\
+- Replaced the header wordmark with the official PostalAnnex logo";
+
+const CHANGELOG_2_1_0: &str = "\
 - Fixed scans being ignored while the \"What's New?\" window was open (scanning now closes it and processes the code)\n\
 - Fixed old print and clipboard errors staying on screen after scanning the next package\n\
 - Fixed the \"Copied\" badge showing even when the clipboard was busy and nothing was copied (it now shows a red warning to use Copy All)\n\
@@ -49,7 +55,8 @@ const CHANGELOG_2_0_2: &str = "\
 
 /// Embedded release notes by version (newest first), used offline and when a release tag is not yet published.
 pub const EMBEDDED_CHANGELOGS: &[(&str, &str)] = &[
-    ("2.1.0", CURRENT_CHANGELOG),
+    ("2.1.1", CURRENT_CHANGELOG),
+    ("2.1.0", CHANGELOG_2_1_0),
     ("2.0.4", CHANGELOG_2_0_4),
     ("2.0.3", CHANGELOG_2_0_3),
     ("2.0.2", CHANGELOG_2_0_2),
@@ -916,7 +923,8 @@ mod tests {
 
     #[test]
     fn current_changelog_is_populated() {
-        assert!(CURRENT_CHANGELOG.contains("What's New?"));
+        assert!(CURRENT_CHANGELOG.contains("QR Code Scanning Hub"));
+        assert!(CHANGELOG_2_1_0.contains("What's New?"));
         assert!(CHANGELOG_2_0_4.contains("update channel"));
         assert!(CHANGELOG_2_0_3.contains("UPS Happy Returns"));
         assert!(CHANGELOG_2_0_3.contains("UNPK-"));
