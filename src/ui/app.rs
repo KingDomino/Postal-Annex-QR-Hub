@@ -163,6 +163,7 @@ pub struct ScannerApp {
     misc_error: Option<ErrorToast>,
     fonts: FontSupport,
     brand_logo: Option<egui::TextureHandle>,
+    scan_started_at: Option<Instant>,
 }
 
 impl ScannerApp {
@@ -257,6 +258,7 @@ impl ScannerApp {
             }),
             fonts,
             brand_logo,
+            scan_started_at: None,
         }
     }
 
@@ -510,6 +512,12 @@ impl ScannerApp {
                 }
                 _ => {}
             }
+        }
+
+        if self.scan_buffer.is_empty() {
+            self.scan_started_at = None;
+        } else if self.scan_started_at.is_none() {
+            self.scan_started_at = Some(now);
         }
     }
 
@@ -1004,7 +1012,12 @@ impl ScannerApp {
         };
 
         match screen {
-            ScreenState::Ready => {}
+            ScreenState::Ready => {
+                if !self.scan_buffer.is_empty() {
+                    ui.add_space(16.0);
+                    self.qr_scanning_preview(ui, ctx, now);
+                }
+            }
             ScreenState::AwaitingPrompt(kind) => {
                 let question = match kind {
                     PromptKind::HappyReturn { .. } => HAPPY_RETURN_QUESTION,
@@ -1156,6 +1169,11 @@ impl ScannerApp {
         );
         let painter = ui.painter_at(rect);
 
+        if !self.scan_buffer.is_empty() {
+            self.paint_scanning_effect(ctx, &painter, rect, now);
+            return;
+        }
+
         let Some(cached) = &self.cached_qr else {
             if let Some(err) = &self.qr_error {
                 painter.text(
@@ -1217,6 +1235,111 @@ impl ScannerApp {
             }
         }
         painter.add(Shape::mesh(mesh));
+    }
+
+    /// 300 x 300 placeholder box shown while a scan is actively streaming in on the home screen.
+    fn qr_scanning_preview(&self, ui: &mut Ui, ctx: &egui::Context, now: Instant) {
+        let size = ui.available_width().min(QR_PREVIEW_SIZE).floor();
+        let (alloc, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+        let ppp = ctx.pixels_per_point();
+        let min = egui::pos2(
+            snap_to_pixel(alloc.min.x, ppp),
+            snap_to_pixel(alloc.min.y, ppp),
+        );
+        let rect = egui::Rect::from_min_size(min, Vec2::splat(size));
+        if !ui.is_rect_visible(rect) {
+            ctx.request_repaint();
+            return;
+        }
+        ui.painter().rect(
+            rect,
+            0.0,
+            WHITE,
+            Stroke::new(1.0_f32, GRAY_200),
+            StrokeKind::Outside,
+        );
+        let painter = ui.painter_at(rect);
+        self.paint_scanning_effect(ctx, &painter, rect, now);
+    }
+
+    /// Shimmering block-assembly prelude shown while characters are streaming in ("Generating Code").
+    /// Uses the same 29x29 module grid and quiet zone so it leads cleanly into the real QR creation effect.
+    fn paint_scanning_effect(
+        &self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        rect: egui::Rect,
+        now: Instant,
+    ) {
+        const GRID: usize = 29;
+        let total_modules = GRID + 2 * QUIET_ZONE_MODULES;
+        let cell = rect.width() / total_modules as f32;
+        let quiet = QUIET_ZONE_MODULES as f32;
+        let origin = rect.min + Vec2::splat(quiet * cell);
+        let elapsed = self
+            .scan_started_at
+            .map(|t| now.saturating_duration_since(t).as_secs_f32())
+            .unwrap_or(0.0);
+
+        let half = (GRID - 1) as f32 * 0.5;
+        let max_dist = (half * half * 2.0).sqrt().max(1.0);
+        let sweep_y = ((elapsed * 1.45) % 1.35) - 0.175;
+        let mut mesh = Mesh::default();
+
+        for row in 0..GRID {
+            for col in 0..GRID {
+                let is_finder = is_qr_finder_module(row, col, GRID);
+                let h = scan_cell_hash(row, col);
+                let unit = ((h >> 40) as f32) / ((1u32 << 24) as f32);
+
+                if !is_finder && unit < 0.54 {
+                    continue;
+                }
+
+                let dx = col as f32 - half;
+                let dy = row as f32 - half;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let d = (dist / max_dist).clamp(0.0, 1.0);
+
+                let phase = elapsed * 6.5 - d * 4.2 + unit * std::f32::consts::TAU;
+                let pulse = 0.5 + 0.5 * phase.sin();
+
+                let row_norm = row as f32 / (GRID - 1) as f32;
+                let sweep = (1.0 - ((row_norm - sweep_y).abs() / 0.16)).clamp(0.0, 1.0);
+
+                let (scale, alpha, drift_px) = if is_finder {
+                    let s = 0.72 + 0.24 * pulse;
+                    let a = (95.0 + 95.0 * pulse + 45.0 * sweep).min(235.0) as u8;
+                    (s, a, (1.0 - pulse) * 2.2)
+                } else {
+                    let s = (0.35 + 0.60 * pulse + 0.15 * sweep).min(0.98);
+                    let a = (32.0 + 110.0 * pulse + 75.0 * sweep).min(215.0) as u8;
+                    (s, a, (1.0 - pulse) * 4.0)
+                };
+
+                let angle = if dist > 1e-4 {
+                    dy.atan2(dx)
+                } else {
+                    unit * std::f32::consts::TAU
+                };
+                let center = origin
+                    + Vec2::new(
+                        (col as f32 + 0.5) * cell + angle.cos() * drift_px,
+                        (row as f32 + 0.5) * cell + angle.sin() * drift_px,
+                    );
+                let color = if sweep > 0.45 && !is_finder {
+                    Color32::from_rgba_unmultiplied(0x00, 0x33, 0x66, alpha)
+                } else {
+                    Color32::from_rgba_unmultiplied(0x1e, 0x29, 0x3b, alpha)
+                };
+                mesh.add_colored_rect(
+                    egui::Rect::from_center_size(center, Vec2::splat(cell * scale)),
+                    color,
+                );
+            }
+        }
+        painter.add(Shape::mesh(mesh));
+        ctx.request_repaint();
     }
 
     /// Raw scanned data box with the overlaid "Copy All" button. Returns `true` on click.
@@ -1379,6 +1502,29 @@ fn status_pill_label(is_generating: bool) -> &'static str {
 }
 
 const BRAND_LOGO_PNG: &[u8] = include_bytes!("../../assets/postalannex-logo.png");
+
+fn is_qr_finder_module(row: usize, col: usize, size: usize) -> bool {
+    let in_finder = |r: usize, c: usize, r0: usize, c0: usize| -> bool {
+        if r < r0 || r >= r0 + 7 || c < c0 || c >= c0 + 7 {
+            return false;
+        }
+        let dr = r - r0;
+        let dc = c - c0;
+        dr == 0 || dr == 6 || dc == 0 || dc == 6 || ((2..=4).contains(&dr) && (2..=4).contains(&dc))
+    };
+    in_finder(row, col, 0, 0)
+        || in_finder(row, col, 0, size - 7)
+        || in_finder(row, col, size - 7, 0)
+}
+
+fn scan_cell_hash(row: usize, col: usize) -> u64 {
+    let mut x = ((row as u64).wrapping_mul(0x517c_c1b7_2722_0a95))
+        ^ ((col as u64).wrapping_mul(0x2545_f491_4f6c_dd1d))
+        ^ 0x9e37_79b9_7f4a_7c15;
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
 
 fn load_brand_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(BRAND_LOGO_PNG));
