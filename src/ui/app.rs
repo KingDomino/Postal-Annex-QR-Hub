@@ -1538,10 +1538,9 @@ fn load_brand_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
             [info.width as usize, info.height as usize],
             bytes,
         ),
-        png::ColorType::Rgb => egui::ColorImage::from_rgb(
-            [info.width as usize, info.height as usize],
-            bytes,
-        ),
+        png::ColorType::Rgb => {
+            egui::ColorImage::from_rgb([info.width as usize, info.height as usize], bytes)
+        }
         _ => return None,
     };
     Some(ctx.load_texture(
