@@ -162,6 +162,7 @@ pub struct ScannerApp {
     print_error: Option<String>,
     misc_error: Option<ErrorToast>,
     fonts: FontSupport,
+    brand_logo: Option<egui::TextureHandle>,
 }
 
 impl ScannerApp {
@@ -169,6 +170,7 @@ impl ScannerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, just_installed: bool, just_updated: bool) -> Self {
         let ctx = cc.egui_ctx.clone();
         let fonts = install_theme(&ctx);
+        let brand_logo = load_brand_logo(&ctx);
         let LoadedConfig {
             mut config,
             existed: had_existing_config,
@@ -254,6 +256,7 @@ impl ScannerApp {
                 message,
             }),
             fonts,
+            brand_logo,
         }
     }
 
@@ -654,18 +657,13 @@ impl ScannerApp {
     // Footer & banners
     // -----------------------------------------------------------------------
 
-    fn show_footer(&self, ctx: &egui::Context) {
+    fn footer(&self, ui: &mut Ui, ctx: &egui::Context) {
         let text = footer_label(CURRENT_VERSION, self.config.active_printer());
         let issue_url = updater::issues_url(&self.config.github_repo);
-        egui::TopBottomPanel::bottom("version_footer")
-            .frame(
-                Frame::new()
-                    .fill(WINDOW_BG)
-                    .inner_margin(Margin::symmetric(12, 7)),
-            )
-            .show_separator_line(false)
-            .resizable(false)
-            .show(ctx, |ui| {
+        Frame::new()
+            .fill(WINDOW_BG)
+            .inner_margin(Margin::symmetric(12, 7))
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let btn_font = font_semibold(10.5);
@@ -850,7 +848,8 @@ impl ScannerApp {
                     .show(ui, |ui| {
                         ui.add_space(18.0);
                         centered_column(ui, |ui| self.card(ui, ctx, now, &mut actions));
-                        ui.add_space(18.0);
+                        ui.add_space(12.0);
+                        self.footer(ui, ctx);
                     });
             });
 
@@ -904,7 +903,10 @@ impl ScannerApp {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 0.0);
             ui.vertical_centered(|ui| {
                 self.brand_header(ui);
-                status_pill(ui, self.is_generating(now));
+                let show_reset = !matches!(self.state.screen(), ScreenState::Ready);
+                if status_pill(ui, self.is_generating(now), show_reset) {
+                    actions.push(CardAction::Reset);
+                }
                 if self.config.active_printer().is_none() {
                     ui.add_space(10.0);
                     if printer_notice(ui) {
@@ -946,16 +948,32 @@ impl ScannerApp {
     }
 
     fn brand_header(&self, ui: &mut Ui) {
-        let logo_font = font_bold_italic(28.0);
-        let synthetic_italics = !self.fonts.true_bold_italic;
-        let mut job = LayoutJob::default();
-        for (text, color) in [("Postal", NAVY), ("Annex", BRAND_RED), ("+", NAVY)] {
-            let mut format = text_format(logo_font.clone(), color, -1.0);
-            format.italics = synthetic_italics;
-            job.append(text, 0.0, format);
+        if let Some(tex) = &self.brand_logo {
+            let tex_size = tex.size_vec2();
+            let target_h = 44.0_f32;
+            let aspect = if tex_size.y > 0.0 {
+                tex_size.x / tex_size.y
+            } else {
+                3.52
+            };
+            let max_w = (ui.available_width() - 48.0).max(120.0);
+            let mut size = egui::vec2(target_h * aspect, target_h);
+            if size.x > max_w {
+                size *= max_w / size.x;
+            }
+            ui.add(egui::Image::new((tex.id(), size)));
+        } else {
+            let logo_font = font_bold_italic(28.0);
+            let synthetic_italics = !self.fonts.true_bold_italic;
+            let mut job = LayoutJob::default();
+            for (text, color) in [("Postal", NAVY), ("Annex", BRAND_RED), ("+", NAVY)] {
+                let mut format = text_format(logo_font.clone(), color, -1.0);
+                format.italics = synthetic_italics;
+                job.append(text, 0.0, format);
+            }
+            ui.add(Label::new(job).selectable(false));
         }
-        ui.add(Label::new(job).selectable(false));
-        ui.add_space(5.0);
+        ui.add_space(6.0);
 
         let (rule, _) =
             ui.allocate_exact_size(egui::vec2(ui.available_width(), 2.0), Sense::hover());
@@ -963,7 +981,7 @@ impl ScannerApp {
         ui.add_space(6.0);
 
         let sub = LayoutJob::single_section(
-            "AMAZON QR CODE SCANNER".to_owned(),
+            "QR CODE SCANNING HUB".to_owned(),
             text_format(font_semibold(11.0), MUTED, 2.0),
         );
         ui.add(Label::new(sub).selectable(false));
@@ -978,7 +996,6 @@ impl ScannerApp {
         actions: &mut Vec<CardAction>,
     ) {
         let screen = self.state.screen();
-        let is_ready = matches!(screen, ScreenState::Ready);
         let blink_visible = || {
             let (visible, until) =
                 blink_phase(now.saturating_duration_since(self.screen_changed_at));
@@ -1105,22 +1122,6 @@ impl ScannerApp {
                 {
                     actions.push(CardAction::Reprint);
                 }
-            }
-        }
-
-        if !is_ready {
-            ui.add_space(10.0);
-            let reset_style = ButtonStyle::solid(WHITE, GRAY_150, TEXT_BODY).with_stroke(GRAY_400);
-            if flat_button(
-                ui,
-                egui::vec2(ui.available_width(), 36.0),
-                "Reset",
-                font_semibold(14.0),
-                reset_style,
-            )
-            .clicked()
-            {
-                actions.push(CardAction::Reset);
             }
         }
     }
@@ -1302,7 +1303,6 @@ impl eframe::App for ScannerApp {
         }
 
         chrome::show(ctx);
-        self.show_footer(ctx);
         self.show_banners(ctx);
         self.show_home(ctx, now);
 
@@ -1378,11 +1378,67 @@ fn status_pill_label(is_generating: bool) -> &'static str {
     }
 }
 
+const BRAND_LOGO_PNG: &[u8] = include_bytes!("../../assets/postalannex-logo.png");
+
+fn load_brand_logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(BRAND_LOGO_PNG));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let bytes = &buf[..info.buffer_size()];
+    let image = match info.color_type {
+        png::ColorType::Rgba => egui::ColorImage::from_rgba_unmultiplied(
+            [info.width as usize, info.height as usize],
+            bytes,
+        ),
+        png::ColorType::Rgb => egui::ColorImage::from_rgb(
+            [info.width as usize, info.height as usize],
+            bytes,
+        ),
+        _ => return None,
+    };
+    Some(ctx.load_texture(
+        "postalannex_brand_logo",
+        image,
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+/// Draws a crisp clockwise reload-loop icon centered at `center` with radius `r`.
+fn paint_reload_icon(painter: &egui::Painter, center: egui::Pos2, r: f32, color: Color32) {
+    let start = 0.35_f32;
+    let end = std::f32::consts::TAU - 0.55_f32;
+    let segments = 24;
+    let points: Vec<egui::Pos2> = (0..=segments)
+        .map(|i| {
+            let t = i as f32 / segments as f32;
+            let a = start + t * (end - start);
+            egui::pos2(center.x + r * a.cos(), center.y + r * a.sin())
+        })
+        .collect();
+    painter.add(Shape::line(points, Stroke::new(1.8_f32, color)));
+
+    // Arrowhead at the end of the clockwise arc.
+    let radial = egui::vec2(end.cos(), end.sin());
+    let tangent = egui::vec2(-end.sin(), end.cos());
+    let tip = center + radial * r + tangent * 1.4;
+    let base = tip - tangent * 4.6;
+    let wing_out = base + radial * 2.8;
+    let wing_in = base - radial * 2.8;
+    painter.add(Shape::convex_polygon(
+        vec![tip, wing_out, wing_in],
+        color,
+        Stroke::NONE,
+    ));
+}
+
 /// Top scanner status pill — green "Ready to Scan" when idle, yellow "Generating Code" while scanning/animating.
-fn status_pill(ui: &mut Ui, is_generating: bool) {
+/// When `show_reset` is true, renders a compact rounded-square reload button on the right side and returns `true` if clicked.
+fn status_pill(ui: &mut Ui, is_generating: bool, show_reset: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 48.0), Sense::hover());
     if !ui.is_rect_visible(rect) {
-        return;
+        return false;
     }
     let painter = ui.painter();
     let (bg, border, dot, text_color, halo_inner, halo_outer) = if is_generating {
@@ -1423,6 +1479,34 @@ fn status_pill(ui: &mut Ui, is_generating: bool) {
         rect.center().y - galley.size().y * 0.5,
     );
     painter.galley(text_pos, galley, text_color);
+
+    if !show_reset {
+        return false;
+    }
+
+    let btn_size = 32.0;
+    let btn_rect = egui::Rect::from_min_size(
+        egui::pos2(
+            rect.right() - 8.0 - btn_size,
+            rect.center().y - btn_size * 0.5,
+        ),
+        Vec2::splat(btn_size),
+    );
+    let resp = ui
+        .interact(btn_rect, ui.id().with("status_pill_reset"), Sense::CLICK)
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text("Reset");
+    let btn_fill = if resp.hovered() { GRAY_150 } else { WHITE };
+    let icon_color = if resp.hovered() { NAVY } else { text_color };
+    ui.painter().rect(
+        btn_rect,
+        6.0,
+        btn_fill,
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
+    paint_reload_icon(ui.painter(), btn_rect.center(), 6.5, icon_color);
+    resp.clicked()
 }
 
 /// Amber "No thermal printer configured" notice. Returns `true` if "Open Settings" clicked.
