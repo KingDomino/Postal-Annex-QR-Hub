@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, text::LayoutJob, Align, Align2, Color32, CursorIcon, Event, Frame, Key, Label, Layout,
-    Margin, Mesh, ScrollArea, Sense, Shadow, Shape, Stroke, StrokeKind, Ui, Vec2,
+    self, text::LayoutJob, Align, Align2, Color32, CursorIcon, Event, Frame, Id, Key, Label,
+    Layout, Margin, Mesh, Modal, Modifiers, ScrollArea, Sense, Shadow, Shape, Stroke, StrokeKind,
+    TextEdit, Ui, Vec2,
 };
 
 use postal_annex_qr_scanner::clipboard;
@@ -32,9 +33,9 @@ use super::colors::*;
 use super::{
     blink_phase, boxed, card_width, chrome, close_icon_button, download_progress_bar, flat_button,
     font_bold, font_bold_italic, font_mono, font_regular, font_semibold, install_theme, label,
-    overlay_button, paint_dashed_rule, paint_gear, secondary_button_style, settings, snap_to_pixel,
-    text_button_width, text_format, whats_new, ButtonStyle, FontSupport, CONFIG_SAVE_DEBOUNCE,
-    COPIED_FEEDBACK, QR_PREVIEW_SIZE,
+    modal_frame, overlay_button, paint_dashed_rule, paint_gear, secondary_button_style, settings,
+    snap_to_pixel, text_button_width, text_format, whats_new, ButtonStyle, FontSupport,
+    CONFIG_SAVE_DEBOUNCE, COPIED_FEEDBACK, MODAL_WIDTH, QR_PREVIEW_SIZE,
 };
 
 const HAPPY_RETURN_QUESTION: &str =
@@ -143,6 +144,9 @@ pub struct ScannerApp {
 
     pub(super) settings_open: bool,
     pub(super) whats_new_open: bool,
+    manual_input_open: bool,
+    manual_input_text: String,
+    manual_input_just_opened: bool,
     pub(super) whats_new_entries: Vec<VersionChangelog>,
     unread_since_version: Option<String>,
     pub(super) printers: Vec<String>,
@@ -237,6 +241,9 @@ impl ScannerApp {
             pending_prints: VecDeque::new(),
             settings_open: false,
             whats_new_open: auto_open_whats_new,
+            manual_input_open: false,
+            manual_input_text: String::new(),
+            manual_input_just_opened: false,
             whats_new_entries,
             unread_since_version,
             printers: Vec::new(),
@@ -269,6 +276,8 @@ impl ScannerApp {
     pub(super) fn open_settings(&mut self) {
         self.show_channel_picker = None;
         self.whats_new_open = false;
+        self.manual_input_open = false;
+        self.manual_input_just_opened = false;
         self.settings_open = true;
         self.scan_buffer.clear();
         self.test_print = TestPrintStatus::Idle;
@@ -285,6 +294,8 @@ impl ScannerApp {
 
     pub(super) fn open_whats_new(&mut self) {
         self.settings_open = false;
+        self.manual_input_open = false;
+        self.manual_input_just_opened = false;
         self.whats_new_open = true;
         self.scan_buffer.clear();
         let since = self.unread_since_version.clone();
@@ -305,6 +316,27 @@ impl ScannerApp {
             self.unread_since_version = Some(CURRENT_VERSION.to_string());
             let _ = self.config.save();
         }
+    }
+
+    fn open_manual_input(&mut self) {
+        if self.settings_open {
+            self.close_settings();
+        }
+        if self.whats_new_open {
+            self.close_whats_new();
+        }
+        self.scan_buffer.clear();
+        self.scan_started_at = None;
+        self.manual_input_text.clear();
+        self.manual_input_open = true;
+        self.manual_input_just_opened = true;
+    }
+
+    fn close_manual_input(&mut self) {
+        self.manual_input_open = false;
+        self.manual_input_just_opened = false;
+        self.manual_input_text.clear();
+        self.scan_buffer.clear();
     }
 
     pub(super) fn request_printer_refresh(&mut self) {
@@ -1400,6 +1432,125 @@ impl ScannerApp {
         )
         .clicked()
     }
+
+    /// Debug/troubleshooting modal opened with Shift+F1 so a payload can be typed or pasted
+    /// without the 1-second scan-buffer cutoff and submitted on Enter.
+    fn show_manual_input_modal(&mut self, ctx: &egui::Context, now: Instant) {
+        let mut should_close = false;
+        let mut submit_requested = false;
+
+        let modal_response = Modal::new(Id::new("manual_qr_input_modal"))
+            .backdrop_color(Color32::from_black_alpha(110))
+            .frame(modal_frame())
+            .show(ctx, |ui| {
+                ui.set_width(MODAL_WIDTH - 40.0);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
+
+                ui.horizontal(|ui| {
+                    ui.add(label("Manual QR Input", font_bold(18.0), NAVY));
+                    Frame::new()
+                        .fill(READY_BG)
+                        .stroke(Stroke::new(1.0_f32, READY_BORDER))
+                        .corner_radius(10)
+                        .inner_margin(Margin::symmetric(8, 2))
+                        .show(ui, |ui| {
+                            ui.add(label("Shift+F1", font_bold(11.0), NAVY));
+                        });
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if close_icon_button(ui, 26.0, MUTED, GRAY_150)
+                            .on_hover_text("Close (Esc)")
+                            .clicked()
+                        {
+                            should_close = true;
+                        }
+                    });
+                });
+
+                ui.add(egui::Separator::default().spacing(6.0));
+
+                ui.add(
+                    label(
+                        "Type or paste a QR payload, then press Enter to generate.",
+                        font_regular(12.5),
+                        MUTED,
+                    )
+                    .wrap(),
+                );
+
+                let edit_resp = ui.add(
+                    TextEdit::singleline(&mut self.manual_input_text)
+                        .id(Id::new("manual_qr_text_edit"))
+                        .font(font_mono(13.0))
+                        .desired_width(ui.available_width())
+                        .hint_text("e.g. UNPK-1Z123456789_1031")
+                        .lock_focus(true),
+                );
+
+                if self.manual_input_just_opened {
+                    edit_resp.request_focus();
+                    self.manual_input_just_opened = false;
+                }
+
+                let enter_pressed = ctx.input(|i| {
+                    i.key_pressed(Key::Enter)
+                        && !(i.modifiers.ctrl || i.modifiers.command || i.modifiers.alt)
+                });
+                if enter_pressed {
+                    submit_requested = true;
+                }
+
+                let can_submit = normalize_manual_input(&self.manual_input_text).is_some();
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let btn_font = font_semibold(13.0);
+                        let gen_w = text_button_width(ui, "Generate", btn_font.clone(), 16.0);
+                        let gen_style = if can_submit {
+                            ButtonStyle::solid(NAVY, NAVY_HOVER, WHITE).with_radius(6)
+                        } else {
+                            ButtonStyle::solid(GRAY_300, GRAY_300, MUTED).with_radius(6)
+                        };
+                        if flat_button(
+                            ui,
+                            egui::vec2(gen_w, 32.0),
+                            "Generate",
+                            btn_font.clone(),
+                            gen_style,
+                        )
+                        .clicked()
+                            && can_submit
+                        {
+                            submit_requested = true;
+                        }
+
+                        let cancel_w = text_button_width(ui, "Cancel", btn_font.clone(), 14.0);
+                        if flat_button(
+                            ui,
+                            egui::vec2(cancel_w, 32.0),
+                            "Cancel",
+                            btn_font,
+                            secondary_button_style(),
+                        )
+                        .clicked()
+                        {
+                            should_close = true;
+                        }
+                    });
+                });
+            });
+
+        if submit_requested {
+            if let Some(raw) = normalize_manual_input(&self.manual_input_text) {
+                self.close_manual_input();
+                self.process_submitted_scan(&raw, ctx, now);
+                return;
+            }
+        }
+
+        if should_close || modal_response.should_close() {
+            self.close_manual_input();
+        }
+    }
 }
 
 const CLIPBOARD_TOAST_TITLE: &str = "Clipboard copy failed";
@@ -1419,8 +1570,18 @@ impl eframe::App for ScannerApp {
 
         self.poll_workers(ctx);
 
-        // Only Settings pauses scan capture (SPEC §6.3); a scan closes What's New instead.
-        if !self.settings_open {
+        // Shift+F1 toggles the manual QR input modal for debugging and troubleshooting.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F1)) {
+            if self.manual_input_open {
+                self.close_manual_input();
+            } else {
+                self.open_manual_input();
+            }
+        }
+
+        // Settings and Manual QR Input pause invisible scan capture; a scan closes What's New instead.
+        let capture_paused = self.settings_open || self.manual_input_open;
+        if !capture_paused {
             Self::release_focus(ctx);
             self.capture_scan_input(ctx, now);
         }
@@ -1435,7 +1596,10 @@ impl eframe::App for ScannerApp {
         if self.whats_new_open {
             whats_new::show(self, ctx);
         }
-        if !self.settings_open {
+        if self.manual_input_open {
+            self.show_manual_input_modal(ctx, now);
+        }
+        if !self.settings_open && !self.manual_input_open {
             Self::release_focus(ctx);
         }
 
@@ -1447,6 +1611,15 @@ impl eframe::App for ScannerApp {
 // ---------------------------------------------------------------------------
 // Stateless homepage pieces
 // ---------------------------------------------------------------------------
+
+fn normalize_manual_input(raw: &str) -> Option<String> {
+    let cleaned: String = raw.chars().filter(|&ch| ch != '\r' && ch != '\n').collect();
+    if cleaned.trim().is_empty() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
 
 fn should_auto_open_whats_new(
     just_updated: bool,
@@ -1984,6 +2157,20 @@ mod tests {
         assert_eq!(
             footer_label("2.0.2", Some("Zebra ZD421")),
             "QR Hub v2.0.2  \u{2022}  Printer: Zebra ZD421"
+        );
+    }
+
+    #[test]
+    fn normalize_manual_input_strips_newlines_and_rejects_blank() {
+        assert_eq!(normalize_manual_input(""), None);
+        assert_eq!(normalize_manual_input("   \r\n\t  "), None);
+        assert_eq!(
+            normalize_manual_input("UNPK-1Z123456789_1031\r\n"),
+            Some("UNPK-1Z123456789_1031".to_string())
+        );
+        assert_eq!(
+            normalize_manual_input("  AMZN|123 456  "),
+            Some("  AMZN|123 456  ".to_string())
         );
     }
 }

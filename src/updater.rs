@@ -16,7 +16,8 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Embedded release notes for the current version, used as an offline fallback for "What's New?".
 pub const CURRENT_CHANGELOG: &str = "\
-- Updated \"UNPK-\" QR codes to exclude any trailing underscore suffix (e.g. \"_1031\") from the clipboard and printed header while keeping it in the QR code";
+- Updated \"UNPK-\" QR codes to exclude any trailing underscore suffix (e.g. \"_1031\") from the clipboard and printed header while keeping it in the QR code\n\
+- Added Shift+F1 manual QR input box for typing or pasting payloads during debugging and troubleshooting";
 
 const CHANGELOG_2_1_1: &str = "UI Improvements";
 
