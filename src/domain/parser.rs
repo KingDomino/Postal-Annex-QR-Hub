@@ -95,8 +95,11 @@ pub fn classify_scan(raw_text: &str) -> ScanRoute {
             rma,
         }
     } else if let Some(after_prefix) = normalized.strip_prefix("UNPK-") {
+        let content = after_prefix
+            .split_once('_')
+            .map_or(after_prefix, |(before, _)| before);
         ScanRoute::Unpacked {
-            content: after_prefix.to_owned(),
+            content: content.to_owned(),
             payload: normalized,
         }
     } else if normalized.starts_with("1Z") {
@@ -233,6 +236,31 @@ mod tests {
             ScanRoute::Unpacked {
                 payload: "UNPK-AbC-123".to_string(),
                 content: "AbC-123".to_string(),
+            }
+        );
+
+        // Trailing underscore suffix stays in payload but is stripped from content
+        assert_eq!(
+            classify_scan("UNPK-1Z123456789_1031"),
+            ScanRoute::Unpacked {
+                payload: "UNPK-1Z123456789_1031".to_string(),
+                content: "1Z123456789".to_string(),
+            }
+        );
+
+        assert_eq!(
+            classify_scan("unpk-1z123456789_1031"),
+            ScanRoute::Unpacked {
+                payload: "UNPK-1Z123456789_1031".to_string(),
+                content: "1Z123456789".to_string(),
+            }
+        );
+
+        assert_eq!(
+            classify_scan("UNPK-_1031"),
+            ScanRoute::Unpacked {
+                payload: "UNPK-_1031".to_string(),
+                content: String::new(),
             }
         );
 

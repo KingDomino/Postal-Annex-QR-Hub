@@ -637,6 +637,37 @@ mod tests {
             }
         );
 
+        // Underscore suffix stays in encoded QR payload, excluded from header/clipboard/badge
+        let suffix_effects = sm.handle_scan("UNPK-1Z123456789_1031");
+        assert_eq!(
+            suffix_effects,
+            vec![
+                AppEffect::CopyToClipboard("1Z123456789".to_string()),
+                AppEffect::GenerateQr {
+                    payload: "UNPK-1Z123456789_1031".to_string(),
+                    scan_nonce: 2,
+                },
+                AppEffect::Print {
+                    job: PrintJob {
+                        payload: "UNPK-1Z123456789_1031".to_string(),
+                        header: Some("1Z123456789".to_string()),
+                    },
+                    trigger: PrintTrigger::Auto,
+                },
+            ]
+        );
+        assert_eq!(
+            sm.screen(),
+            &ScreenState::LabelReady {
+                payload: "UNPK-1Z123456789_1031".to_string(),
+                header: Some("1Z123456789".to_string()),
+                badge: Some(AlertBadge::Green {
+                    text: "UNPK QR Detected! Copied: 1Z123456789".to_string(),
+                }),
+                scan_nonce: 2,
+            }
+        );
+
         // Literal "UNPK-" with empty suffix skips header/clipboard/badge while still generating QR
         let empty_effects = sm.handle_scan("UNPK-");
         assert_eq!(
@@ -644,7 +675,7 @@ mod tests {
             vec![
                 AppEffect::GenerateQr {
                     payload: "UNPK-".to_string(),
-                    scan_nonce: 2,
+                    scan_nonce: 3,
                 },
                 AppEffect::Print {
                     job: PrintJob {

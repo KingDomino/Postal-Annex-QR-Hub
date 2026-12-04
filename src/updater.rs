@@ -15,7 +15,10 @@ use serde::{Deserialize, Serialize};
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Embedded release notes for the current version, used as an offline fallback for "What's New?".
-pub const CURRENT_CHANGELOG: &str = "UI Improvements";
+pub const CURRENT_CHANGELOG: &str = "\
+- Updated \"UNPK-\" QR codes to exclude any trailing underscore suffix (e.g. \"_1031\") from the clipboard and printed header while keeping it in the QR code";
+
+const CHANGELOG_2_1_1: &str = "UI Improvements";
 
 const CHANGELOG_2_1_0: &str = "\
 - Fixed scans being ignored while the \"What's New?\" window was open (scanning now closes it and processes the code)\n\
@@ -51,7 +54,8 @@ const CHANGELOG_2_0_2: &str = "\
 
 /// Embedded release notes by version (newest first), used offline and when a release tag is not yet published.
 pub const EMBEDDED_CHANGELOGS: &[(&str, &str)] = &[
-    ("2.1.1", CURRENT_CHANGELOG),
+    ("2.1.2", CURRENT_CHANGELOG),
+    ("2.1.1", CHANGELOG_2_1_1),
     ("2.1.0", CHANGELOG_2_1_0),
     ("2.0.4", CHANGELOG_2_0_4),
     ("2.0.3", CHANGELOG_2_0_3),
@@ -919,7 +923,8 @@ mod tests {
 
     #[test]
     fn current_changelog_is_populated() {
-        assert!(CURRENT_CHANGELOG.contains("UI Improvements"));
+        assert!(CURRENT_CHANGELOG.contains("UNPK-"));
+        assert!(CHANGELOG_2_1_1.contains("UI Improvements"));
         assert!(CHANGELOG_2_1_0.contains("What's New?"));
         assert!(CHANGELOG_2_0_4.contains("update channel"));
         assert!(CHANGELOG_2_0_3.contains("UPS Happy Returns"));
